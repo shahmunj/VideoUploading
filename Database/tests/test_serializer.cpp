@@ -1,6 +1,7 @@
 #include "../include/video_serializer.hpp"
 #include <iostream>
 #include <cassert>
+#include <climits>
 
 int tests_run = 0;
 int tests_passed = 0;
