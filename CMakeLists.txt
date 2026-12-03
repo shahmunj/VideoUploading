@@ -62,3 +62,8 @@ add_executable(internal_node_tests
     Database/tests/test_internal_node.cpp
     Database/src/btree/node.cpp
     Database/src/btree/internal_node.cpp)
+
+add_executable(leaf_delete_tests
+    Database/tests/test_leaf_delete.cpp
+    Database/src/btree/node.cpp
+    Database/src/btree/leaf_node.cpp)

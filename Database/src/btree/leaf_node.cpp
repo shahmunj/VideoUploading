@@ -152,3 +152,29 @@ uint32_t splitLeafNode(Page* fullLeaf, Page* newLeaf){
 
     return splitKey;
 }
+bool leafDelete(Page* page, uint32_t key) {
+    uint32_t n = getNumKeys(page);
+    uint32_t idx = findInsertIndex(page, key);
+    if (idx >= n || readLeafKeyAt(page, idx) != key) return false;   // not found, page untouched
+
+    uint64_t o = readLeafOffsetAt(page, idx);          // where the doomed record starts
+    uint32_t L = readLeafLengthAt(page, idx);          // how long it is
+    uint64_t recordsStart = readLeafOffsetAt(page, n - 1);   // lowest offset (last index)
+
+    // 1. The records for larger keys sit in [recordsStart, o). Slide them toward the
+    //    end of the page by L, which closes the hole.
+    memmove(page->data + recordsStart + L, page->data + recordsStart, o - recordsStart);
+
+    // 2. Their offsets grow by L. Do this before step 3, because step 3 changes the indexes.
+    for (uint32_t i = idx + 1; i < n; i++)
+        writeLeafOffsetAt(page, i, readLeafOffsetAt(page, i) + L);
+
+    // 3. Close the slot in the offset array.
+    memmove(page->data + leafFieldOffset(idx, 0),
+            page->data + leafFieldOffset(idx + 1, 0),
+            (n - idx - 1) * ENTRY_SIZE);
+
+    setNumKeys(page, n - 1);
+    page->is_dirty = true;
+    return true;
+}
