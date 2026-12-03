@@ -21,7 +21,6 @@ Makefile
 *.out
 *.app
 main
-tests
 
 # Static/shared libraries
 *.a
