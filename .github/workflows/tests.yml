@@ -37,3 +37,6 @@ jobs:
 
       - name: Run BTree stress test
         run: ./build/btree_stress_test
+
+      - name: Run internal node tests
+        run: ./build/internal_node_tests
