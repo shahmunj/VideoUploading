@@ -122,3 +122,100 @@ Page* BTree::findLeafFor(uint32_t key, std::vector<uint64_t>& path, uint64_t& ou
     outLeafPageNum = pageNum;
     return page;
 }
+
+
+constexpr uint64_t LEAF_ENTRY_BYTES = 16;   // key (4) + offset (8) + length (4)
+
+bool BTree::validate(std::string& error, uint64_t* recordCount) {
+    if (getTreeRootPage(pager.getPage(0)) != rootPage) {
+        error = "meta page root does not match BTree::rootPage";
+        return false;
+    }
+    ValidationState st;
+    if (!validateNode(rootPage, Bounds{}, 0, st)) {
+        error = st.error;
+        return false;
+    }
+    if (recordCount) *recordCount = st.recordCount;
+    return true;
+}
+
+bool BTree::validateNode(uint64_t pageNum, Bounds b, int depth, ValidationState& st) {
+    auto fail = [&](const std::string& msg) {
+        st.error = "page " + std::to_string(pageNum) + " (depth " + std::to_string(depth) + "): " + msg;
+        return false;
+    };
+
+    if (pageNum == 0 || pageNum >= pager.getNumPages()) return fail("page number out of range");
+    if (!st.seen.insert(pageNum).second) return fail("page reached more than once (shared child or cycle)");
+
+    Page* page = pager.getPage(pageNum);
+    NodeType type = getNodeType(page);
+    uint32_t n = getNumKeys(page);
+
+    // ---------- leaf ----------
+    if (type == NodeType::LEAF) {
+        if (st.leafDepth == -1) st.leafDepth = depth;
+        else if (st.leafDepth != depth)
+            return fail("leaf depth " + std::to_string(depth) + " differs from other leaves (" +
+                        std::to_string(st.leafDepth) + ")");
+
+        if (n > (PAGE_SIZE - HEADER_SIZE) / LEAF_ENTRY_BYTES) return fail("num_keys too large for a leaf");
+        if (n == 0 && depth > 0) return fail("empty non-root leaf");   // relax this once delete exists
+
+        uint64_t expectedTop = PAGE_SIZE;
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t key = readLeafKeyAt(page, i);
+            if (i > 0 && key <= readLeafKeyAt(page, i - 1))
+                return fail("leaf keys not strictly ascending at index " + std::to_string(i));
+            if (b.hasLow && key < b.low)
+                return fail("key " + std::to_string(key) + " is below its parent's lower bound");
+            if (b.hasHigh && key >= b.high)
+                return fail("key " + std::to_string(key) + " is at or above its parent's upper bound");
+
+            uint64_t off = readLeafOffsetAt(page, i);
+            uint32_t len = readLeafLengthAt(page, i);
+            if (off + len != expectedTop)
+                return fail("records not packed in key order at index " + std::to_string(i));
+            expectedTop = off;
+
+            try {
+                Video v = deserialize_video(readRecordAt(page, off, len));
+                if (v.id != key)
+                    return fail("record at index " + std::to_string(i) + " holds id " +
+                                std::to_string(v.id) + " but its key is " + std::to_string(key));
+            } catch (const std::exception&) {
+                return fail("record at index " + std::to_string(i) + " could not be deserialized");
+            }
+        }
+        if (n > 0 && expectedTop < HEADER_SIZE + n * LEAF_ENTRY_BYTES)
+            return fail("record area overlaps the offset array");
+
+        st.recordCount += n;
+        return true;
+    }
+
+    // ---------- internal ----------
+    if (type != NodeType::INTERNAL) return fail("unexpected node type");
+    if (n < 1) return fail("internal node has no keys");
+    if (n > MAX_INTERNAL_KEYS) return fail("internal node over capacity");
+
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t key = readKeyAt(page, i);
+        if (i > 0 && key <= readKeyAt(page, i - 1))
+            return fail("internal keys not strictly ascending at index " + std::to_string(i));
+        if (b.hasLow && key < b.low) return fail("separator below its parent's lower bound");
+        if (b.hasHigh && key >= b.high) return fail("separator at or above its parent's upper bound");
+    }
+
+    // child i covers [key[i-1], key[i]); the outer children inherit this node's bounds
+    for (uint32_t i = 0; i <= n; i++) {
+        Bounds cb;
+        cb.hasLow  = (i > 0) ? true : b.hasLow;
+        cb.low     = (i > 0) ? readKeyAt(page, i - 1) : b.low;
+        cb.hasHigh = (i < n) ? true : b.hasHigh;
+        cb.high    = (i < n) ? readKeyAt(page, i) : b.high;
+        if (!validateNode(readChildPointerAt(page, i), cb, depth + 1, st)) return false;
+    }
+    return true;
+}
