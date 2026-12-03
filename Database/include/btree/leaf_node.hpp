@@ -18,3 +18,5 @@ bool leafInsert(Page* page, uint32_t key, const std::vector<uint8_t>& record);
 bool leafFind(Page* page, uint32_t key, uint64_t& outOffset, uint32_t& outLength);
 
 std::vector<uint8_t> readRecordAt(Page* page, uint64_t offset, uint32_t length);
+
+uint32_t splitLeafNode(Page* fullLeaf, Page* newLeaf);

@@ -65,30 +65,51 @@ uint64_t currentRecordsStart(Page* page) {
     return readLeafOffsetAt(page, numKeys - 1);
 }
 
-bool leafInsert(Page* page, uint32_t key, const std::vector<uint8_t>& record){
-    uint64_t space_needed = ENTRY_SIZE + record.size();
-    uint32_t numKeys = getNumKeys(page);
-    uint64_t space_avail =  currentRecordsStart(page) - (HEADER_SIZE + (numKeys * ENTRY_SIZE));
-
-    if(space_avail < space_needed){
-        return false;
+static uint32_t findInsertIndex(Page* page, uint32_t key) {
+    uint32_t lo = 0, hi = getNumKeys(page);
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (readLeafKeyAt(page, mid) < key) lo = mid + 1;
+        else                                hi = mid;
     }
-    //calculate the new record's key, offset, and length
-    uint32_t new_record_key = key;
-    uint32_t new_record_length = static_cast<uint32_t>(record.size());
-    uint64_t new_record_offset = currentRecordsStart(page) - new_record_length;
-    
-    //use the helper functions to write the record
-    writeLeafKeyAt(page, numKeys, new_record_key);
-    writeLeafLengthAt(page, numKeys, new_record_length);
-    writeLeafOffsetAt(page, numKeys, new_record_offset);
-    
-    memcpy(page->data + new_record_offset, record.data(), new_record_length);
+    return lo;
+}
 
-    numKeys++;
-    setNumKeys(page, numKeys);
+bool leafInsert(Page* page, uint32_t key, const std::vector<uint8_t>& record) {
+    uint32_t n = getNumKeys(page);
+    uint32_t idx = findInsertIndex(page, key);   // first index with key >= new key
+    if (idx < n && readLeafKeyAt(page, idx) == key){
+        throw std::runtime_error("duplicate key");
+    }
 
-    page->is_dirty = true;
+    uint64_t newLen = record.size();
+    uint64_t recordsStart = (n == 0) ? PAGE_SIZE : readLeafOffsetAt(page, n - 1);
+    uint64_t arrayEnd = HEADER_SIZE + n * ENTRY_SIZE;
+    if (recordsStart - arrayEnd < ENTRY_SIZE + newLen) return false;   // full, page untouched
+
+    uint64_t base = (idx == 0) ? PAGE_SIZE : readLeafOffsetAt(page, idx - 1);
+
+    // 3. slide records for keys >= new key down
+    memmove(page->data + recordsStart - newLen,
+            page->data + recordsStart,
+            base - recordsStart);
+
+    // 4. fix their offsets (before shifting the array, since this uses the old indexes)
+    for (uint32_t i = idx; i < n; i++)
+        writeLeafOffsetAt(page, i, readLeafOffsetAt(page, i) - newLen);
+
+    // 5. place the new record
+    uint64_t newOffset = base - newLen;
+    memcpy(page->data + newOffset, record.data(), newLen);
+
+    // 6. open a slot in the offset array and fill it
+    memmove(page->data + leafFieldOffset(idx + 1, 0),
+            page->data + leafFieldOffset(idx, 0),
+            (n - idx) * ENTRY_SIZE);
+    writeLeafKeyAt(page, idx, key);
+    writeLeafOffsetAt(page, idx, newOffset);
+    writeLeafLengthAt(page, idx, static_cast<uint32_t>(newLen));
+    setNumKeys(page, n + 1);
     return true;
 }
 
@@ -96,4 +117,38 @@ std::vector<uint8_t> readRecordAt(Page* page, uint64_t offset, uint32_t length){
     std::vector<uint8_t> record(length);
     memcpy(record.data(), page->data + offset, length);
     return record;
+}
+
+uint32_t splitLeafNode(Page* fullLeaf, Page* newLeaf){
+    uint32_t numKeys = getNumKeys(fullLeaf);
+    uint64_t recordsStart = readLeafOffsetAt(fullLeaf, numKeys - 1);
+    uint64_t totalRecordBytes = PAGE_SIZE - recordsStart;
+    uint64_t halfBytes = totalRecordBytes / 2; 
+    
+    uint64_t accumulated = 0;
+    uint32_t splitIndex = 0;
+    for(uint32_t i = 0; i < numKeys && accumulated < halfBytes; i++){
+        accumulated += readLeafLengthAt(fullLeaf, i);
+        if(accumulated >= halfBytes){
+            splitIndex = i + 1;
+        }
+    }
+
+    for(uint32_t i = splitIndex; i < numKeys; i++){
+        uint32_t key = readLeafKeyAt(fullLeaf, i);
+        uint64_t offset = readLeafOffsetAt(fullLeaf, i);
+        uint32_t length = readLeafLengthAt(fullLeaf, i);
+
+        std::vector<uint8_t> record = readRecordAt(fullLeaf, offset, length);
+
+        leafInsert(newLeaf, key, record);
+    }
+
+    setNumKeys(fullLeaf, splitIndex);
+    uint32_t splitKey = readLeafKeyAt(newLeaf, 0);
+
+    fullLeaf->is_dirty = true;
+    newLeaf->is_dirty = true;
+
+    return splitKey;
 }

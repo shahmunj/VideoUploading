@@ -56,3 +56,41 @@ uint64_t findChildPage(Page* page, uint32_t targetKey){
 
     return readChildPointerAt(page, result);
 }
+
+bool internalNodeInsert(Page* page, uint32_t key, uint64_t rightChild) {
+    uint32_t n = getNumKeys(page);
+
+    if(n >= MAX_INTERNAL_KEYS){
+        return false;
+    }
+
+    uint32_t i = 0;
+    while(i < n && readKeyAt(page, i) < key){
+        i++;
+    }
+
+    memmove(page->data + keyOffset(i) + ENTRY_SIZE, page->data + keyOffset(i), ENTRY_SIZE * (n - i));
+
+    writeKeyAt(page, i, key);
+    writeChildPointerAt(page, i + 1, rightChild);
+    setNumKeys(page, n + 1);
+    page->is_dirty = true;
+    return true;
+}
+
+uint32_t splitInternalNode(Page* left, Page* right) {
+    uint32_t n = getNumKeys(left);
+    uint32_t mid = n / 2;
+    uint32_t promoted = readKeyAt(left, mid);
+    uint32_t rightCount = n - mid - 1;
+
+    setNodeType(right, NodeType::INTERNAL);
+    for (uint32_t i = 0; i < rightCount; i++)
+        writeKeyAt(right, i, readKeyAt(left, mid + 1 + i));
+    for (uint32_t i = 0; i <= rightCount; i++)
+        writeChildPointerAt(right, i, readChildPointerAt(left, mid + 1 + i));
+    setNumKeys(right, rightCount);
+
+    setNumKeys(left, mid);
+    return promoted;
+}

@@ -47,3 +47,14 @@ add_executable(btree_integration_test
     Database/src/btree/meta_page.cpp
     Database/src/btree/btree.cpp
 )
+
+add_executable(btree_stress_test
+    Database/tests/test_btree_stress.cpp
+    Database/src/pager.cpp
+    Database/src/video_serializer.cpp
+    Database/src/btree/node.cpp
+    Database/src/btree/internal_node.cpp
+    Database/src/btree/leaf_node.cpp
+    Database/src/btree/meta_page.cpp
+    Database/src/btree/btree.cpp)
+target_compile_definitions(btree_stress_test PRIVATE SMALL_INTERNAL_NODES)

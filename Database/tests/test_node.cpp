@@ -473,6 +473,50 @@ void test_metaPage_roundtrip() {
     check(getNodeType(&page) == NodeType::META, "meta_page: node_type unaffected by root/version writes");
 }
 
+void test_splitLeafNode_evenRecords() {
+    Page left = makeCleanPage();
+    Page right = makeCleanPage();
+    setNodeType(&left, NodeType::LEAF);   setNumKeys(&left, 0);
+    setNodeType(&right, NodeType::LEAF);  setNumKeys(&right, 0);
+
+    for (uint32_t k = 10; k <= 60; k += 10) {
+        std::vector<uint8_t> rec(100, static_cast<uint8_t>(k));
+        leafInsert(&left, k, rec);
+    }
+
+    uint32_t splitKey = splitLeafNode(&left, &right);
+
+    check(splitKey == 40, "split: split key is first key of the new leaf");
+    check(getNumKeys(&left) == 3, "split: left keeps 3 records");
+    check(getNumKeys(&right) == 3, "split: right gets 3 records");
+
+    uint64_t off; uint32_t len;
+    check(leafFind(&right, 50, off, len), "split: key 50 found in right");
+    check(readRecordAt(&right, off, len) == std::vector<uint8_t>(100, 50),
+          "split: record 50 bytes survived the move");
+    check(!leafFind(&left, 40, off, len), "split: key 40 no longer in left");
+    check(leafFind(&left, 30, off, len), "split: key 30 still in left");
+}
+
+void test_splitInternalNode() {
+    Page left = makeCleanPage();
+    Page right = makeCleanPage();
+    setNodeType(&left, NodeType::INTERNAL);
+    setNumKeys(&left, 3);
+    writeChildPointerAt(&left, 0, 100); writeKeyAt(&left, 0, 10);
+    writeChildPointerAt(&left, 1, 200); writeKeyAt(&left, 1, 20);
+    writeChildPointerAt(&left, 2, 300); writeKeyAt(&left, 2, 30);
+    writeChildPointerAt(&left, 3, 400);
+
+    uint32_t promoted = splitInternalNode(&left, &right);
+
+    check(promoted == 20, "promoted is the middle key");
+    check(getNumKeys(&left) == 1 && readKeyAt(&left, 0) == 10, "left keeps key 10");
+    check(readChildPointerAt(&left, 0) == 100 && readChildPointerAt(&left, 1) == 200, "left pointers 100, 200");
+    check(getNumKeys(&right) == 1 && readKeyAt(&right, 0) == 30, "right gets key 30");
+    check(readChildPointerAt(&right, 0) == 300 && readChildPointerAt(&right, 1) == 400, "right pointers 300, 400");
+}
+
 int main() {
     test_setNodeType_then_getNodeType_leaf();
     test_setNodeType_then_getNodeType_internal();
@@ -514,8 +558,10 @@ int main() {
     test_leafInsert_recordsDontOverlap();
     test_leafInsert_failsWhenPageFull();
     test_leafInsert_doesNotCorruptPageWhenFull();
+    test_splitLeafNode_evenRecords();
     
     test_metaPage_roundtrip();
+    test_splitInternalNode();
 
     std::cout << "\n" << tests_passed << " / " << tests_run << " tests passed\n";
 
