@@ -34,3 +34,6 @@ jobs:
 
       - name: Run BTree integration test
         run: ./build/btree_integration_test
+
+      - name: Run BTree stress test
+        run: ./build/btree_stress_test

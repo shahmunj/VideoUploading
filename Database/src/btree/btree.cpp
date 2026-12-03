@@ -1,5 +1,7 @@
 #include "../../include/btree/btree.hpp"
 
+constexpr size_t MAX_RECORD_BYTES = 1500;   // well under a 4096-byte page
+
 BTree::BTree(Pager& pager) : pager(pager) {
     if (pager.getNumPages() == 0) {
         uint64_t metaPageNum = pager.allocateNewPage();
@@ -23,62 +25,57 @@ BTree::BTree(Pager& pager) : pager(pager) {
 
 void BTree::insert(const Video& video) {
     std::vector<uint8_t> record = serialize_video(video);
+    if (record.size() > MAX_RECORD_BYTES) {
+        throw std::runtime_error("record too large");
+    }
     uint32_t video_id = video.id;
 
     std::vector<uint64_t> path;
     uint64_t targetPageNum;
     Page* targetPage = findLeafFor(video_id, path, targetPageNum);
-    
-    //if we are unable to insert the leaf (because the leaf is full)
-    //then in the base case where the leaf is the root node
-    //we create an internal node that is now the new root
-    //and we slit the leaf
-    //then put the two new leaves and the internal node root
-    // points to the two new leaves
 
-    if (!leafInsert(targetPage, video.id, record)) {
-        uint64_t newPageNum = pager.allocateNewPage();
-        Page* newPage = pager.getPage(newPageNum);
-        setNodeType(newPage, NodeType::LEAF);
-        setNumKeys(newPage, 0);
-        
-        //split the full leaf and get the key that we split
-        uint32_t splitKey = splitLeafNode(targetPage, newPage);
+    if (leafInsert(targetPage, video_id, record)) return;
 
-        //reinserting again
-        if (video.id < splitKey) {
-            leafInsert(targetPage, video.id, record);
+    // The leaf is full: split it, link the new leaf into the tree, then retry the insert.
+    uint64_t newPageNum = pager.allocateNewPage();
+    Page* newPage = pager.getPage(newPageNum);
+    setNodeType(newPage, NodeType::LEAF);
+    setNumKeys(newPage, 0);
+
+    uint32_t splitKey = splitLeafNode(targetPage, newPage);
+    const uint32_t leafSplitKey = splitKey;   // splitKey is reused while climbing, so keep a copy
+    bool linked = false;
+
+    while (!path.empty()) {
+        uint64_t parentPageNum = path.back();
+        Page* parentPage = pager.getPage(parentPageNum);
+        path.pop_back();
+
+        if (internalNodeInsert(parentPage, splitKey, newPageNum)) {
+            linked = true;
+            break;                                // was: return
+        }
+
+        uint64_t newInternalPageNum = pager.allocateNewPage();
+        Page* newInternalPage = pager.getPage(newInternalPageNum);
+        setNodeType(newInternalPage, NodeType::INTERNAL);
+        setNumKeys(newInternalPage, 0);
+
+        uint32_t internalSplitKey = splitInternalNode(parentPage, newInternalPage);
+
+        if (splitKey < internalSplitKey) {
+            internalNodeInsert(parentPage, splitKey, newPageNum);
         } else {
-            leafInsert(newPage, video.id, record);
+            internalNodeInsert(newInternalPage, splitKey, newPageNum);
         }
 
-        while(!path.empty()) {
-            uint64_t parentPageNum = path.back();
-            Page* parentPage = pager.getPage(parentPageNum);
-            path.pop_back();
+        splitKey = internalSplitKey;
+        newPageNum = newInternalPageNum;
+        targetPageNum = parentPageNum;
+    }
 
-            if(internalNodeInsert(parentPage, splitKey, newPageNum)){
-                return;
-            }
-            
-            uint64_t newInternalPageNum = pager.allocateNewPage();
-            Page* newInternalPage = pager.getPage(newInternalPageNum);
-            setNodeType(newInternalPage, NodeType::INTERNAL);
-            setNumKeys(newInternalPage, 0);
-
-            uint32_t internalSplitKey = splitInternalNode(parentPage, newInternalPage);
-            
-            if(splitKey < internalSplitKey){
-                internalNodeInsert(parentPage, splitKey, newPageNum);
-            } else {
-                internalNodeInsert(newInternalPage, splitKey, newPageNum);
-            }
-
-            splitKey = internalSplitKey;
-            newPageNum = newInternalPageNum;
-            targetPageNum = parentPageNum;
-        }
-
+    if (!linked) {
+        // The path ran out, so the node that split was the root: make a new root.
         uint64_t newInternalNodeNum = pager.allocateNewPage();
         Page* newInternalNode = pager.getPage(newInternalNodeNum);
         setNodeType(newInternalNode, NodeType::INTERNAL);
@@ -91,6 +88,11 @@ void BTree::insert(const Video& video) {
         Page* metaPage = pager.getPage(0);
         setTreeRootPage(metaPage, newInternalNodeNum);
     }
+
+    // The tree is fully linked now, so a failure here can't orphan the new leaf.
+    bool ok = (video_id < leafSplitKey) ? leafInsert(targetPage, video_id, record)
+                                        : leafInsert(newPage, video_id, record);
+    if (!ok) throw std::runtime_error("record does not fit after split");
 }
 
 Video BTree::find(uint32_t video_id) {
