@@ -40,3 +40,15 @@ jobs:
 
       - name: Run internal node tests
         run: ./build/internal_node_tests
+
+      - name: Run leaf delete tests
+        run: ./build/leaf_delete_tests
+
+      - name: Run internal node tests
+        run: ./build/internal_node_tests
+
+      - name: Run BTree stress test
+        run: ./build/btree_stress_test
+        
+      - name: Run BTree delete test
+        run: ./build/btree_delete_test
