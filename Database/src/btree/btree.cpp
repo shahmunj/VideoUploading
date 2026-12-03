@@ -163,7 +163,6 @@ bool BTree::validateNode(uint64_t pageNum, Bounds b, int depth, ValidationState&
                         std::to_string(st.leafDepth) + ")");
 
         if (n > (PAGE_SIZE - HEADER_SIZE) / LEAF_ENTRY_BYTES) return fail("num_keys too large for a leaf");
-        if (n == 0 && depth > 0) return fail("empty non-root leaf");   // relax this once delete exists
 
         uint64_t expectedTop = PAGE_SIZE;
         for (uint32_t i = 0; i < n; i++) {
@@ -220,4 +219,10 @@ bool BTree::validateNode(uint64_t pageNum, Bounds b, int depth, ValidationState&
         if (!validateNode(readChildPointerAt(page, i), cb, depth + 1, st)) return false;
     }
     return true;
+}
+bool BTree::remove(uint32_t video_id) {
+    std::vector<uint64_t> path;
+    uint64_t leafNum;
+    Page* leaf = findLeafFor(video_id, path, leafNum);
+    return leafDelete(leaf, video_id);
 }

@@ -15,6 +15,7 @@ public:
     BTree(Pager& pager);
     void insert(const Video& video);
     Video find(uint32_t id);
+    bool remove(uint32_t id);   // true if the record existed and was deleted
     // Walks the whole tree and checks its structure. Returns true if valid,
     // otherwise 'error' names the first problem found. recordCount (optional)
     // receives the total number of records found in the leaves.
